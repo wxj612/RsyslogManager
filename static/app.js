@@ -9,7 +9,8 @@ function show(t){tab=t;document.querySelectorAll('nav a').forEach(a=>a.classList
  if(t=='dash'){loadStats();timer=setInterval(loadStats,5000)}
  if(t=='logs'){loadMeta().then(()=>search(0))}
  if(t=='live'){liveInit();timer=setInterval(livePoll,2000)}
- if(t=='set'){loadSet();loadStats();timer=setInterval(loadStats,5000)}}
+ if(t=='set'){loadSet();loadStats();timer=setInterval(loadStats,5000)}
+ if(t=='alert'){loadAlert();timer=setInterval(loadAlert,10000)}}
 const sz=b=>b>1<<30?(b/(1<<30)).toFixed(2)+' GB':b>1<<20?(b/(1<<20)).toFixed(1)+' MB':(b/1024).toFixed(0)+' KB';
 function bars(el,a,max){const m=Math.max(1,...a.map(x=>x.c));el.innerHTML=a.map(x=>`<div class="bar"><span class="n" title="${esc(x.name)}">${esc(x.name)}</span><i style="width:${x.c/m*55}%"></i><em>${x.c}</em></div>`).join('')||'<span class="muted">暂无数据</span>'}
 async function loadStats(){const s=await api('/api/stats');if(!s)return;
@@ -54,4 +55,64 @@ async function loadSet(){const s=await api('/api/settings');$('#s_days').value=s
 $('#saveSet').onclick=async()=>{await post('/api/settings',{retention_days:$('#s_days').value,max_rows:$('#s_rows').value});alert('已保存')};
 $('#savePw').onclick=async()=>{const r=await post('/api/settings',{old_password:$('#p_old').value,new_password:$('#p_new').value});alert(r.error||'密码已修改');if(!r.error){$('#p_old').value=$('#p_new').value=''}};
 $('#btnTest').onclick=async()=>{await post('/api/test',{});alert('已写入')};
+// alerts
+const SEVN=['emerg','alert','crit','err','warning','notice','info','debug'];
+let editingRule=null, alertRules=[];
+$('#r_severity').innerHTML=SEVN.map((n,i)=>`<option value="${i}"${i==7?' selected':''}>${n} 及以上</option>`).join('');
+async function loadAlert(){
+ const c=await api('/api/alerts/config');if(!c)return;
+ $('#a_webhook').value=c.feishu_webhook||'';
+ $('#a_secret_state').textContent=c.feishu_secret_set?'签名密钥已设置（不回显，留空保存不会清除）':'未设置签名密钥';
+ const d=await api('/api/alerts/rules');alertRules=d.rules||[];
+ $('#rules_tbl tbody').innerHTML=alertRules.map(r=>{
+  const cond=[r.keywords&&('关键字:'+r.keywords),r.regex&&('正则:'+r.regex),
+   '级别≤'+SEVN[r.severity],r.host&&('主机:'+r.host),r.program&&('程序:'+r.program)]
+   .filter(Boolean).join(' / ');
+  return `<tr><td>${esc(r.name)}</td><td>${r.enabled?'启用':'停用'}</td><td class="msg">${esc(cond)}</td>`+
+   `<td>${r.window_seconds}秒/${r.threshold}次</td><td>${r.silence_seconds}秒</td>`+
+   `<td><button onclick="editRule(${r.id})">编辑</button> <button onclick="toggleRule(${r.id},${r.enabled?0:1})">${r.enabled?'停用':'启用'}</button> `+
+   `<button class="danger" onclick="delRule(${r.id})">删除</button></td></tr>`}).join('')
+  ||'<tr><td colspan="6" class="muted">暂无规则</td></tr>';
+ const e=await api('/api/alerts/events?limit=50');
+ const st={sent:'已发送',failed:'发送失败',skipped:'未配置Webhook'};
+ $('#events_tbl tbody').innerHTML=(e.events||[]).map(ev=>
+  `<tr><td class="t">${fmtT(ev.ts)}</td><td>${esc(ev.rule_name)}</td><td>${esc(ev.host)}</td>`+
+  `<td>${ev.window_seconds}秒/${ev.hit_count}次</td>`+
+  `<td>${st[ev.send_status]||esc(ev.send_status)}${ev.send_error?'<div class="err">'+esc(ev.send_error)+'</div>':''}</td>`+
+  `<td class="msg">${esc(ev.sample_message)}</td></tr>`).join('')
+  ||'<tr><td colspan="6" class="muted">暂无告警事件</td></tr>';
+}
+function resetRuleForm(){editingRule=null;$('#a_rule_title').textContent='新建告警规则';$('#r_cancel').hidden=true;
+ ['r_name','r_keywords','r_regex','r_host','r_program'].forEach(id=>$('#'+id).value='');
+ $('#r_severity').value=7;$('#r_threshold').value=1;$('#r_window').value=300;$('#r_silence').value=1800;$('#r_enabled').checked=true}
+window.editRule=id=>{const r=alertRules.find(x=>x.id==id);if(!r)return;editingRule=id;
+ $('#a_rule_title').textContent='编辑规则: '+r.name;$('#r_cancel').hidden=false;
+ $('#r_name').value=r.name;$('#r_keywords').value=r.keywords;$('#r_regex').value=r.regex;
+ $('#r_severity').value=r.severity;$('#r_host').value=r.host;$('#r_program').value=r.program;
+ $('#r_threshold').value=r.threshold;$('#r_window').value=r.window_seconds;
+ $('#r_silence').value=r.silence_seconds;$('#r_enabled').checked=!!r.enabled;
+ $('#r_name').scrollIntoView({behavior:'smooth'})};
+window.toggleRule=async(id,on)=>{await post(`/api/alerts/rules/${id}/toggle`,{enabled:!!on});loadAlert()};
+window.delRule=async id=>{if(!confirm('确定删除这条告警规则？'))return;
+ await api(`/api/alerts/rules/${id}`,{method:'DELETE'});if(editingRule==id)resetRuleForm();loadAlert()};
+$('#r_cancel').onclick=resetRuleForm;
+$('#r_save').onclick=async()=>{
+ const body={name:$('#r_name').value,keywords:$('#r_keywords').value,regex:$('#r_regex').value,
+  severity:+$('#r_severity').value,host:$('#r_host').value,program:$('#r_program').value,
+  threshold:+$('#r_threshold').value,window_seconds:+$('#r_window').value,
+  silence_seconds:+$('#r_silence').value,enabled:$('#r_enabled').checked};
+ const r=editingRule?await api(`/api/alerts/rules/${editingRule}`,
+   {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  :await post('/api/alerts/rules',body);
+ if(r&&r.error){alert(r.error);return}
+ resetRuleForm();loadAlert()};
+$('#a_save_cfg').onclick=async()=>{
+ const r=await post('/api/alerts/config',{feishu_webhook:$('#a_webhook').value,feishu_secret:$('#a_secret').value});
+ if(r&&r.error){alert(r.error);return}
+ $('#a_secret').value='';alert('已保存');loadAlert()};
+$('#a_clear_secret').onclick=async()=>{await post('/api/alerts/config',{clear_secret:true});loadAlert()};
+$('#a_test').onclick=async()=>{
+ const r=await post('/api/alerts/test',{feishu_webhook:$('#a_webhook').value,feishu_secret:$('#a_secret').value});
+ alert(r&&r.error?('发送失败: '+r.error):'测试消息已发送，请查看飞书群')};
+
 show('dash');

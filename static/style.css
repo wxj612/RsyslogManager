@@ -21,3 +21,4 @@ td.msg{word-break:break-all;font-family:Consolas,monospace}td.t{white-space:nowr
 .bar i{display:block;height:14px;background:#2d5bd9;border-radius:3px}.bar em{font-style:normal;color:#666}
 .login{display:flex;align-items:center;justify-content:center;height:100vh}.loginbox{width:320px;display:flex;flex-direction:column;gap:12px;padding:26px}
 .err{color:#c33}
+.rulegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 16px}.rulegrid input,.rulegrid select{width:100%}

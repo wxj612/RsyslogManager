@@ -1,6 +1,6 @@
 """UDP + TCP syslog receiver (RFC3164 / RFC5424, newline or octet-counted framing)."""
 import re, socket, socketserver, threading, time, queue
-import db
+import db, alerting
 
 Q = queue.Queue(maxsize=200000)
 STATS = {"received": 0, "dropped": 0, "udp_port": None, "tcp_port": None, "errors": []}
@@ -99,6 +99,10 @@ def writer():
             db.insert_many(batch)
         except Exception as e:
             STATS["errors"] = (STATS["errors"] + [str(e)])[-5:]
+        try:
+            alerting.process_batch(batch)
+        except Exception as e:
+            print("[alert] 告警处理异常: {}".format(e), flush=True)
         if time.time() - last_clean > 600:
             last_clean = time.time()
             try: db.cleanup()
@@ -114,4 +118,6 @@ def start(host, udp_port, tcp_port):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             STATS[key] = port
         except OSError as e:
-            STATS["errors"].append(f"{key} {port}: {e}")
+            msg = f"{key} {port}: {e}"
+            STATS["errors"].append(msg)
+            print(f"*** Syslog 监听启动失败: {msg}（该协议将收不到日志，请检查端口占用/权限）***", flush=True)

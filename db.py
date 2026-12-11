@@ -15,6 +15,24 @@ CREATE INDEX IF NOT EXISTS idx_logs_ts ON logs(ts);
 CREATE INDEX IF NOT EXISTS idx_logs_host ON logs(host);
 CREATE INDEX IF NOT EXISTS idx_logs_sev ON logs(severity);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS alert_rules(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+  keywords TEXT NOT NULL DEFAULT '', regex TEXT NOT NULL DEFAULT '',
+  severity INTEGER NOT NULL DEFAULT 7,          -- 只匹配 severity <= 此值的日志
+  host TEXT NOT NULL DEFAULT '', program TEXT NOT NULL DEFAULT '',
+  threshold INTEGER NOT NULL DEFAULT 1,          -- 窗口内命中次数达到此值才告警
+  window_seconds INTEGER NOT NULL DEFAULT 300,
+  silence_seconds INTEGER NOT NULL DEFAULT 1800, -- 同规则同主机静默期
+  created_at INTEGER, updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS alert_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id INTEGER, rule_name TEXT, ts INTEGER NOT NULL,
+  host TEXT, source_ip TEXT, hit_count INTEGER, window_seconds INTEGER,
+  sample_message TEXT, send_status TEXT, send_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_alert_events_ts ON alert_events(ts);
 """
 
 def conn():
@@ -50,6 +68,51 @@ def cleanup():
     c = conn()
     if days > 0:
         c.execute("DELETE FROM logs WHERE ts < ?", (int(time.time()) - days * 86400,))
+        c.execute("DELETE FROM alert_events WHERE ts < ?", (int(time.time()) - days * 86400,))
     if max_rows > 0:
         c.execute("DELETE FROM logs WHERE id <= (SELECT MAX(id) FROM logs) - ?", (max_rows,))
     c.commit()
+
+RULE_FIELDS = ("name", "enabled", "keywords", "regex", "severity", "host", "program",
+               "threshold", "window_seconds", "silence_seconds")
+
+def list_alert_rules(enabled_only=False):
+    sql = "SELECT * FROM alert_rules" + (" WHERE enabled=1" if enabled_only else "") + " ORDER BY id"
+    return [dict(r) for r in conn().execute(sql)]
+
+def get_alert_rule(rule_id):
+    r = conn().execute("SELECT * FROM alert_rules WHERE id=?", (rule_id,)).fetchone()
+    return dict(r) if r else None
+
+def create_alert_rule(d):
+    now = int(time.time())
+    cols = ", ".join(RULE_FIELDS)
+    cur = conn().execute(
+        f"INSERT INTO alert_rules({cols}, created_at, updated_at) VALUES({','.join('?' * len(RULE_FIELDS))}, ?, ?)",
+        [d[k] for k in RULE_FIELDS] + [now, now])
+    conn().commit()
+    return get_alert_rule(cur.lastrowid)
+
+def update_alert_rule(rule_id, d):
+    sets = ", ".join(f"{k}=?" for k in RULE_FIELDS)
+    cur = conn().execute(f"UPDATE alert_rules SET {sets}, updated_at=? WHERE id=?",
+                         [d[k] for k in RULE_FIELDS] + [int(time.time()), rule_id])
+    conn().commit()
+    return get_alert_rule(rule_id) if cur.rowcount else None
+
+def delete_alert_rule(rule_id):
+    cur = conn().execute("DELETE FROM alert_rules WHERE id=?", (rule_id,))
+    conn().commit()
+    return cur.rowcount > 0
+
+def insert_alert_event(ev, send_status, send_error):
+    conn().execute(
+        "INSERT INTO alert_events(rule_id, rule_name, ts, host, source_ip, hit_count,"
+        " window_seconds, sample_message, send_status, send_error) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (ev["rule_id"], ev["rule_name"], ev["ts"], ev["host"], ev["source_ip"],
+         ev["hit_count"], ev["window_seconds"], ev["sample_message"], send_status, send_error or ""))
+    conn().commit()
+
+def list_alert_events(limit=50):
+    rows = conn().execute("SELECT * FROM alert_events ORDER BY id DESC LIMIT ?", (limit,))
+    return [dict(r) for r in rows]

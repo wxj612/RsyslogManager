@@ -1,7 +1,7 @@
-import os, io, csv, time, secrets, functools
+import os, io, csv, re, time, secrets, functools
 from flask import Flask, request, jsonify, session, redirect, render_template, Response
 from werkzeug.security import generate_password_hash, check_password_hash
-import db, receiver
+import db, receiver, alerting
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 app = Flask(__name__)
@@ -18,6 +18,8 @@ def init_app():
         pw = os.environ.get("ADMIN_PASSWORD") or secrets.token_urlsafe(9)
         db.set_setting("admin_hash", generate_password_hash(pw))
         print(f"\n*** 初始管理员账号: admin  密码: {pw}  (请登录后在设置中修改) ***\n", flush=True)
+    alerting.reload_rules()
+    alerting.start_sender()
     receiver.start(os.environ.get("SYSLOG_BIND", "0.0.0.0"),
                    int(os.environ.get("SYSLOG_UDP_PORT", 5514)),
                    int(os.environ.get("SYSLOG_TCP_PORT", 5514)))
@@ -145,6 +147,117 @@ def purge():
 @login_required
 def test():
     receiver.enqueue("<14>test-web: 这是一条来自 Web 管理页面的测试日志".encode(), "127.0.0.1", "udp")
+    return jsonify(ok=True)
+
+# ---- 告警规则 + 飞书 ----
+def _validate_rule(d):
+    name = str(d.get("name") or "").strip()
+    if not name:
+        return None, "规则名称不能为空"
+    regex = str(d.get("regex") or "").strip()
+    if regex:
+        try:
+            re.compile(regex)
+        except re.error as e:
+            return None, f"正则不合法: {e}"
+    try:
+        severity = int(d.get("severity", 7))
+        threshold = int(d.get("threshold", 1))
+        window = int(d.get("window_seconds", 300))
+        silence = int(d.get("silence_seconds", 1800))
+    except (TypeError, ValueError):
+        return None, "级别/阈值/窗口/静默期必须是数字"
+    if not 0 <= severity <= 7:
+        return None, "严重级别须在 0-7 之间"
+    if threshold < 1 or window < 1 or silence < 0:
+        return None, "阈值和窗口须 >=1，静默期须 >=0"
+    return {
+        "name": name, "enabled": 1 if d.get("enabled", True) else 0,
+        "keywords": str(d.get("keywords") or "").strip(), "regex": regex,
+        "severity": severity, "host": str(d.get("host") or "").strip(),
+        "program": str(d.get("program") or "").strip(),
+        "threshold": threshold, "window_seconds": window, "silence_seconds": silence,
+    }, None
+
+@app.route("/api/alerts/rules", methods=["GET", "POST"])
+@login_required
+def alert_rules():
+    if request.method == "POST":
+        rule, err = _validate_rule(request.get_json(force=True) or {})
+        if err:
+            return jsonify(error=err), 400
+        created = db.create_alert_rule(rule)
+        alerting.reload_rules()
+        return jsonify(rule=created), 201
+    return jsonify(rules=db.list_alert_rules())
+
+@app.route("/api/alerts/rules/<int:rule_id>", methods=["PUT", "DELETE"])
+@login_required
+def alert_rule_item(rule_id):
+    if request.method == "DELETE":
+        if not db.delete_alert_rule(rule_id):
+            return jsonify(error="规则不存在"), 404
+        alerting.reload_rules()
+        return jsonify(ok=True)
+    rule, err = _validate_rule(request.get_json(force=True) or {})
+    if err:
+        return jsonify(error=err), 400
+    updated = db.update_alert_rule(rule_id, rule)
+    if not updated:
+        return jsonify(error="规则不存在"), 404
+    alerting.reload_rules()
+    return jsonify(rule=updated)
+
+@app.route("/api/alerts/rules/<int:rule_id>/toggle", methods=["POST"])
+@login_required
+def alert_rule_toggle(rule_id):
+    existing = db.get_alert_rule(rule_id)
+    if not existing:
+        return jsonify(error="规则不存在"), 404
+    d = request.get_json(force=True) or {}
+    existing["enabled"] = 1 if d.get("enabled", not existing["enabled"]) else 0
+    rule = {k: existing[k] for k in db.RULE_FIELDS}
+    updated = db.update_alert_rule(rule_id, rule)
+    alerting.reload_rules()
+    return jsonify(rule=updated)
+
+@app.route("/api/alerts/events")
+@login_required
+def alert_events():
+    limit = min(int(request.args.get("limit", 50)), 500)
+    return jsonify(events=db.list_alert_events(limit))
+
+@app.route("/api/alerts/config", methods=["GET", "POST"])
+@login_required
+def alert_config():
+    if request.method == "POST":
+        d = request.get_json(force=True) or {}
+        if "feishu_webhook" in d:
+            webhook = str(d["feishu_webhook"] or "").strip()
+            if webhook and not webhook.startswith(("https://", "http://")):
+                return jsonify(error="Webhook 须以 https:// 开头"), 400
+            db.set_setting("feishu_webhook", webhook)
+        if d.get("clear_secret"):
+            db.set_setting("feishu_secret", "")
+        elif d.get("feishu_secret"):
+            db.set_setting("feishu_secret", str(d["feishu_secret"]).strip())
+        return jsonify(ok=True)
+    return jsonify(feishu_webhook=db.get_setting("feishu_webhook", "") or "",
+                   feishu_secret_set=bool(db.get_setting("feishu_secret", "")))
+
+@app.route("/api/alerts/test", methods=["POST"])
+@login_required
+def alert_test():
+    d = request.get_json(silent=True) or {}
+    webhook = str(d.get("feishu_webhook") or "").strip() or (db.get_setting("feishu_webhook", "") or "")
+    secret = str(d.get("feishu_secret") or "").strip() or (db.get_setting("feishu_secret", "") or "")
+    if not webhook:
+        return jsonify(error="未配置飞书 Webhook"), 400
+    text = ("【Syslog 告警】测试消息\n这是一条来自 Syslog 管理界面的飞书测试告警，"
+            "收到说明 Webhook 配置正确。\n时间: " + time.strftime("%F %T"))
+    ok, err = alerting.send_feishu(webhook, secret, text)
+    if not ok:
+        return jsonify(error=err), 502
     return jsonify(ok=True)
 
 init_app()

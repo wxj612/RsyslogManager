@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Syslog 管理</title><link rel="stylesheet" href="/static/style.css"></head><body>
 <header><b>📜 Syslog 管理</b>
-<nav><a data-tab="dash" class="active">仪表盘</a><a data-tab="logs">日志查询</a><a data-tab="live">实时日志</a><a data-tab="set">设置</a></nav>
+<nav><a data-tab="dash" class="active">仪表盘</a><a data-tab="logs">日志查询</a><a data-tab="live">实时日志</a><a data-tab="alert">告警</a><a data-tab="set">设置</a></nav>
 <a href="/logout" class="logout">退出</a></header>
 <main>
 <section id="dash">
@@ -31,6 +31,37 @@
  <div class="card filters"><input id="l_q" placeholder="过滤关键字"><select id="l_sev"><option value="">全部级别</option></select>
  <button id="l_pause">暂停</button><button id="l_clear">清屏</button></div>
  <pre id="livebox" class="live"></pre>
+</section>
+
+<section id="alert" hidden>
+ <div class="card form"><h3>飞书告警配置</h3>
+  <label>飞书机器人 Webhook<input id="a_webhook" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/xxxx" style="width:520px;max-width:100%"></label>
+  <label>签名密钥（可选，机器人开启签名校验时填）<input id="a_secret" type="password" placeholder="留空表示不修改已保存的密钥" style="width:520px;max-width:100%"></label>
+  <p class="muted" id="a_secret_state"></p>
+  <button class="primary" id="a_save_cfg">保存配置</button>
+  <button id="a_test">发送测试消息</button>
+  <button class="danger" id="a_clear_secret">清除已保存密钥</button></div>
+ <div class="card form"><h3 id="a_rule_title">新建告警规则</h3>
+  <div class="rulegrid">
+   <label>名称<input id="r_name" placeholder="如：防火墙登录失败"></label>
+   <label>关键字（空格分隔，全部命中才算）<input id="r_keywords" placeholder="如：login failed"></label>
+   <label>正则（可选）<input id="r_regex" placeholder="如：denied|拒绝"></label>
+   <label>最低严重级别（只告警不低于此级别）<select id="r_severity"></select></label>
+   <label>来源主机/IP（可空=全部）<input id="r_host"></label>
+   <label>程序（可空=全部）<input id="r_program"></label>
+   <label>阈值次数<input id="r_threshold" type="number" min="1" value="1"></label>
+   <label>时间窗口（秒）<input id="r_window" type="number" min="1" value="300"></label>
+   <label>静默期（秒，同规则同主机不重复发）<input id="r_silence" type="number" min="0" value="1800"></label>
+   <label>启用<input id="r_enabled" type="checkbox" checked style="width:auto"></label>
+  </div>
+  <button class="primary" id="r_save">保存规则</button>
+  <button id="r_cancel" hidden>取消编辑</button></div>
+ <div class="card"><h3>告警规则</h3><table id="rules_tbl"><thead><tr>
+  <th>名称</th><th>状态</th><th>条件</th><th>阈值</th><th>静默</th><th>操作</th></tr></thead>
+  <tbody></tbody></table></div>
+ <div class="card"><h3>最近告警事件</h3><table id="events_tbl"><thead><tr>
+  <th>时间</th><th>规则</th><th>主机</th><th>命中</th><th>发送</th><th>示例日志</th></tr></thead>
+  <tbody></tbody></table></div>
 </section>
 <section id="set" hidden>
  <div class="card form"><h3>接收状态</h3><div id="recvinfo"></div>
