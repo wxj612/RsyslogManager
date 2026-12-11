@@ -7,9 +7,21 @@ STATS = {"received": 0, "dropped": 0, "udp_port": None, "tcp_port": None, "error
 
 R5424 = re.compile(r"^<(\d{1,3})>1 (\S+) (\S+) (\S+) (\S+) (\S+) (-|\[.*?\](?=\s|$)(?:\[.*?\])*)\s?(.*)$", re.S)
 R3164 = re.compile(r"^(?:<(\d{1,3})>)?(?:([A-Z][a-z]{2}\s+\d+\s\d\d:\d\d:\d\d)\s)?(?:(\S+)\s)?(?:([^\s:\[]+)(?:\[\d+\])?:\s?)?(.*)$", re.S)
+# H3C Comware: "<主机名> %%10<模块>/<级别>/<事件名>: <消息>"
+# 例: BJ-FW01-New %%10WEB/5/LOGIN_FAILED: admin ... 登录失败。
+RH3C = re.compile(r"^(?:(\S+)\s+)?%%\d+([A-Za-z0-9_-]+)/(\d)/([A-Za-z0-9_.-]+):\s?(.*)$", re.S)
+
+def decode(raw):
+    """先按 UTF-8 严格解码，失败则按 GB18030（兼容 GBK）解码。"""
+    if isinstance(raw, str):
+        return raw
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("gb18030", "replace")
 
 def parse(raw, ip, proto):
-    text = raw.decode("utf-8", "replace").strip("\x00\r\n ")
+    text = decode(raw).strip("\x00\r\n ")
     if not text:
         return None
     pri, host, prog, msg = None, ip, "", text
@@ -28,6 +40,20 @@ def parse(raw, ip, proto):
                 msg = m.group(5)
             else:
                 msg = (m.group(3) + " " if m.group(3) else "") + (m.group(4) + ": " if m.group(4) else "") + m.group(5) if m.group(1) else text
+    # H3C: 通用解析会把时间戳后的年份当主机名、真主机名和模块挤进正文。
+    # 在正文（或整行）里识别 %%10模块/级别/事件 结构后纠正 host/program/message。
+    # program 取 "模块/事件名"（如 WEB/LOGIN_FAILED），便于按事件过滤和 AI 聚类；
+    # 告警关键字同时匹配 program+message，原有 LOGIN_FAILED 规则仍可命中。
+    for candidate in (msg, text):
+        hm = RH3C.match(candidate.strip())
+        if hm:
+            if hm.group(1):
+                host = hm.group(1)
+            prog = "{}/{}".format(hm.group(2), hm.group(4))
+            msg = hm.group(5)
+            if pri is None or pri > 191:
+                pri = 23 * 8 + int(hm.group(3))  # 无 PRI 时按 local7 + H3C 级别
+            break
     if pri is None or pri > 191:
         pri = 13  # user.notice
     return (int(time.time()), host, ip, pri >> 3, pri & 7, prog, msg.strip(), proto)

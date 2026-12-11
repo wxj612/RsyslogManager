@@ -1,7 +1,7 @@
 import os, io, csv, re, time, secrets, functools
 from flask import Flask, request, jsonify, session, redirect, render_template, Response
 from werkzeug.security import generate_password_hash, check_password_hash
-import db, receiver, alerting
+import db, receiver, alerting, ai
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 app = Flask(__name__)
@@ -20,6 +20,7 @@ def init_app():
         print(f"\n*** 初始管理员账号: admin  密码: {pw}  (请登录后在设置中修改) ***\n", flush=True)
     alerting.reload_rules()
     alerting.start_sender()
+    ai.start_scheduler()
     receiver.start(os.environ.get("SYSLOG_BIND", "0.0.0.0"),
                    int(os.environ.get("SYSLOG_UDP_PORT", 5514)),
                    int(os.environ.get("SYSLOG_TCP_PORT", 5514)))
@@ -66,7 +67,7 @@ def build_where(a):
     return (" WHERE " + " AND ".join(w)) if w else "", p
 
 def fmt(r):
-    d = dict(r); d["sev"] = SEV[d["severity"]]; d["fac"] = FAC[d["facility"]] if d["facility"] < len(FAC) else str(d["facility"]); return d
+    d = dict(r); d.pop("msg_hash", None); d["sev"] = SEV[d["severity"]]; d["fac"] = FAC[d["facility"]] if d["facility"] < len(FAC) else str(d["facility"]); return d
 
 @app.route("/api/logs")
 @login_required
@@ -90,11 +91,11 @@ def export():
     rows = db.conn().execute(f"SELECT * FROM logs{where} ORDER BY id DESC LIMIT 100000", p).fetchall()
     def gen():
         o = io.StringIO(); w = csv.writer(o)
-        w.writerow(["time", "host", "source_ip", "facility", "severity", "program", "message"])
+        w.writerow(["time", "first_time", "host", "source_ip", "facility", "severity", "program", "repeat_count", "message"])
         yield o.getvalue()
         for r in rows:
             r = fmt(r); o.seek(0); o.truncate()
-            w.writerow([time.strftime("%F %T", time.localtime(r["ts"])), r["host"], r["source_ip"], r["fac"], r["sev"], r["program"], r["message"]])
+            w.writerow([time.strftime("%F %T", time.localtime(r["ts"])), time.strftime("%F %T", time.localtime(r.get("first_ts") or r["ts"])), r["host"], r["source_ip"], r["fac"], r["sev"], r["program"], r.get("repeat_count", 1), r["message"]])
             yield o.getvalue()
     return Response(gen(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=syslog.csv"})
 
@@ -110,13 +111,13 @@ def meta():
 @login_required
 def stats():
     c = db.conn(); now = int(time.time()); since = now - 24 * 3600
-    hourly = {r["h"]: r["c"] for r in c.execute("SELECT ts/3600 h, COUNT(*) c FROM logs WHERE ts>=? GROUP BY h", (since,))}
+    hourly = {r["h"]: r["c"] for r in c.execute("SELECT ts/3600 h, SUM(repeat_count) c FROM logs WHERE ts>=? GROUP BY h", (since,))}
     cur = now // 3600
     series = [{"t": (h) * 3600, "c": hourly.get(h, 0)} for h in range(cur - 23, cur + 1)]
-    sev = [{"name": SEV[r["severity"]], "c": r["c"]} for r in c.execute("SELECT severity, COUNT(*) c FROM logs WHERE ts>=? GROUP BY severity ORDER BY severity", (since,))]
-    top = [{"name": r["host"], "c": r["c"]} for r in c.execute("SELECT host, COUNT(*) c FROM logs WHERE ts>=? GROUP BY host ORDER BY c DESC LIMIT 10", (since,))]
-    total = c.execute("SELECT COUNT(*) c FROM logs").fetchone()["c"]
-    last_min = c.execute("SELECT COUNT(*) c FROM logs WHERE ts>=?", (now - 60,)).fetchone()["c"]
+    sev = [{"name": SEV[r["severity"]], "c": r["c"]} for r in c.execute("SELECT severity, SUM(repeat_count) c FROM logs WHERE ts>=? GROUP BY severity ORDER BY severity", (since,))]
+    top = [{"name": r["host"], "c": r["c"]} for r in c.execute("SELECT host, SUM(repeat_count) c FROM logs WHERE ts>=? GROUP BY host ORDER BY c DESC LIMIT 10", (since,))]
+    total = c.execute("SELECT COALESCE(SUM(repeat_count),0) c FROM logs").fetchone()["c"]
+    last_min = c.execute("SELECT COALESCE(SUM(repeat_count),0) c FROM logs WHERE ts>=?", (now - 60,)).fetchone()["c"]
     size = os.path.getsize(db.DB_PATH) if os.path.exists(db.DB_PATH) else 0
     return jsonify(series=series, severity=sev, top_hosts=top, total=total, last_min=last_min, db_size=size,
                    receiver={k: v for k, v in receiver.STATS.items()}, queue=receiver.Q.qsize())
@@ -126,7 +127,7 @@ def stats():
 def settings():
     if request.method == "POST":
         d = request.get_json(force=True)
-        for k in ("retention_days", "max_rows"):
+        for k in ("retention_days", "max_rows", "repeat_window_seconds"):
             if k in d: db.set_setting(k, max(0, int(d[k])))
         if d.get("new_password"):
             if not check_password_hash(db.get_setting("admin_hash"), d.get("old_password", "")):
@@ -134,7 +135,7 @@ def settings():
             if len(d["new_password"]) < 6: return jsonify(error="新密码至少6位"), 400
             db.set_setting("admin_hash", generate_password_hash(d["new_password"]))
         return jsonify(ok=True)
-    return jsonify(retention_days=int(db.get_setting("retention_days", 30)), max_rows=int(db.get_setting("max_rows", 1000000)))
+    return jsonify(retention_days=int(db.get_setting("retention_days", 30)), max_rows=int(db.get_setting("max_rows", 1000000)), repeat_window_seconds=int(db.get_setting("repeat_window_seconds", 3600)))
 
 @app.route("/api/purge", methods=["POST"])
 @login_required
@@ -259,6 +260,47 @@ def alert_test():
     if not ok:
         return jsonify(error=err), 502
     return jsonify(ok=True)
+
+
+# ---- AI 日志分析 ----
+@app.route("/api/ai/config", methods=["GET", "POST"])
+@login_required
+def ai_config():
+    if request.method == "POST":
+        try:
+            return jsonify(config=ai.save_config(request.get_json(force=True) or {}))
+        except ai.AIError as e:
+            return jsonify(error=str(e)), 400
+    return jsonify(config=ai.get_config())
+
+@app.route("/api/ai/analyze", methods=["POST"])
+@login_required
+def ai_analyze():
+    d = request.get_json(force=True) or {}
+    now = int(time.time())
+    rng = str(d.get("range") or "24h")
+    try:
+        if rng == "1h":
+            start, end = now - 3600, now
+        elif rng == "24h":
+            start, end = now - 24 * 3600, now
+        elif rng == "custom":
+            start, end = int(d["from"]), int(d["to"])
+        else:
+            return jsonify(error="range 须为 1h/24h/custom"), 400
+        report_id = ai.start_analysis(start, end, trigger="manual",
+                                      push_feishu=bool(d.get("push_feishu")))
+    except ai.AIError as e:
+        return jsonify(error=str(e)), 400
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="自定义范围须提供 from/to 时间戳"), 400
+    return jsonify(report_id=report_id, status="running"), 202
+
+@app.route("/api/ai/reports")
+@login_required
+def ai_reports():
+    limit = min(int(request.args.get("limit", 50)), 200)
+    return jsonify(reports=db.list_ai_reports(limit))
 
 init_app()
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ function show(t){tab=t;document.querySelectorAll('nav a').forEach(a=>a.classList
  if(t=='logs'){loadMeta().then(()=>search(0))}
  if(t=='live'){liveInit();timer=setInterval(livePoll,2000)}
  if(t=='set'){loadSet();loadStats();timer=setInterval(loadStats,5000)}
- if(t=='alert'){loadAlert();timer=setInterval(loadAlert,10000)}}
+ if(t=='alert'){loadAlert();timer=setInterval(loadAlert,10000)}
+ if(t=='ai'){loadAI();timer=setInterval(loadAIReports,5000)}}
 const sz=b=>b>1<<30?(b/(1<<30)).toFixed(2)+' GB':b>1<<20?(b/(1<<20)).toFixed(1)+' MB':(b/1024).toFixed(0)+' KB';
 function bars(el,a,max){const m=Math.max(1,...a.map(x=>x.c));el.innerHTML=a.map(x=>`<div class="bar"><span class="n" title="${esc(x.name)}">${esc(x.name)}</span><i style="width:${x.c/m*55}%"></i><em>${x.c}</em></div>`).join('')||'<span class="muted">暂无数据</span>'}
 async function loadStats(){const s=await api('/api/stats');if(!s)return;
@@ -30,7 +31,7 @@ const PS=100;let off=0,total=0;
 function qs(){const p=new URLSearchParams(),v=(k,id)=>{if($(id).value)p.set(k,$(id).value)};
  v('q','#f_q');v('host','#f_host');v('program','#f_program');v('severity','#f_sev');v('facility','#f_fac');
  if($('#f_from').value)p.set('from',Math.floor(new Date($('#f_from').value)/1000));if($('#f_to').value)p.set('to',Math.floor(new Date($('#f_to').value)/1000));return p}
-const row=r=>`<tr><td class="t">${fmtT(r.ts)}</td><td>${esc(r.host)}</td><td>${r.fac}</td><td><span class="sev s${r.severity}">${r.sev}</span></td><td>${esc(r.program)}</td><td class="msg">${esc(r.message)}</td></tr>`;
+const row=r=>`<tr><td class="t">${fmtT(r.ts)}</td><td>${esc(r.host)}</td><td>${r.fac}</td><td><span class="sev s${r.severity}">${r.sev}</span></td><td>${esc(r.program)}</td><td>${r.repeat_count>1?'×'+r.repeat_count:''}</td><td class="msg">${esc(r.message)}</td></tr>`;
 async function search(o){off=Math.max(0,o);const p=qs();p.set('limit',PS);p.set('offset',off);const d=await api('/api/logs?'+p);total=d.total;
  $('#tbl tbody').innerHTML=d.rows.map(row).join('');$('#pginfo').textContent=`共 ${total} 条, 第 ${total?off+1:0}-${Math.min(off+PS,total)} 条`}
 $('#btnSearch').onclick=()=>search(0);$('#prev').onclick=()=>search(off-PS);$('#next').onclick=()=>off+PS<total&&search(off+PS);
@@ -46,13 +47,13 @@ async function livePoll(){if(paused)return;const p=new URLSearchParams({after_id
  if(!lastId){const d=await api('/api/stats');}
  const d=await api('/api/logs?'+p);if(!d||!d.rows.length)return;lastId=Math.max(lastId,d.rows[0].id);const b=$('#livebox');
  const stick=b.scrollTop+b.clientHeight>=b.scrollHeight-30;
- b.insertAdjacentHTML('beforeend',d.rows.reverse().map(r=>`${fmtT(r.ts)} <b>${esc(r.host)}</b> [${r.sev}] ${esc(r.program)}: ${esc(r.message)}\n`).join(''));
+ b.insertAdjacentHTML('beforeend',d.rows.reverse().map(r=>`${fmtT(r.ts)} <b>${esc(r.host)}</b> [${r.sev}] ${esc(r.program)}${r.repeat_count>1?' ×'+r.repeat_count:''}: ${esc(r.message)}\n`).join(''));
  if(b.childNodes.length>2000)b.removeChild(b.firstChild);if(stick)b.scrollTop=b.scrollHeight}
 $('#l_pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'继续':'暂停'};
 $('#l_clear').onclick=()=>$('#livebox').textContent='';
 // settings
-async function loadSet(){const s=await api('/api/settings');$('#s_days').value=s.retention_days;$('#s_rows').value=s.max_rows}
-$('#saveSet').onclick=async()=>{await post('/api/settings',{retention_days:$('#s_days').value,max_rows:$('#s_rows').value});alert('已保存')};
+async function loadSet(){const s=await api('/api/settings');$('#s_days').value=s.retention_days;$('#s_rows').value=s.max_rows;$('#s_repeat').value=s.repeat_window_seconds}
+$('#saveSet').onclick=async()=>{await post('/api/settings',{retention_days:$('#s_days').value,max_rows:$('#s_rows').value,repeat_window_seconds:$('#s_repeat').value});alert('已保存')};
 $('#savePw').onclick=async()=>{const r=await post('/api/settings',{old_password:$('#p_old').value,new_password:$('#p_new').value});alert(r.error||'密码已修改');if(!r.error){$('#p_old').value=$('#p_new').value=''}};
 $('#btnTest').onclick=async()=>{await post('/api/test',{});alert('已写入')};
 // alerts
@@ -114,5 +115,54 @@ $('#a_clear_secret').onclick=async()=>{await post('/api/alerts/config',{clear_se
 $('#a_test').onclick=async()=>{
  const r=await post('/api/alerts/test',{feishu_webhook:$('#a_webhook').value,feishu_secret:$('#a_secret').value});
  alert(r&&r.error?('发送失败: '+r.error):'测试消息已发送，请查看飞书群')};
+
+
+// AI analysis
+async function loadAI(){
+ const d=await api('/api/ai/config');if(!d||!d.config)return;const c=d.config;
+ $('#ai_url').value=c.base_url||'';$('#ai_model').value=c.model||'';
+ $('#ai_timeout').value=c.timeout||120;
+ $('#ai_key_state').textContent=c.api_key_set?'API Key 已设置（加密保存，不回显，留空保存不会清除）':'未设置 API Key';
+ $('#ai_sched').checked=!!c.schedule_enabled;
+ $('#ai_sched_interval').value=c.schedule_interval_hours||24;
+ $('#ai_sched_range').value=c.schedule_range_hours||24;
+ $('#ai_sched_push').checked=!!c.schedule_push_feishu;
+ loadAIReports();
+}
+async function loadAIReports(){
+ const d=await api('/api/ai/reports?limit=20');if(!d)return;
+ const st={running:'分析中…',done:'完成',failed:'失败'};
+ $('#ai_reports').innerHTML=(d.reports||[]).map(r=>
+  `<div class="report"><b>#${r.id}</b> ${fmtT(r.created_at)} · ${r.trigger=='schedule'?'定时':'手动'} · `+
+  `${fmtT(r.start_ts)} 至 ${fmtT(r.end_ts)} · 模型 ${esc(r.model||'')} · <b>${st[r.status]||esc(r.status)}</b>`+
+  (r.error?`<div class="err">${esc(r.error)}</div>`:'')+
+  (r.result?`<pre>${esc(r.result)}</pre>`:'')+'</div>').join('')
+  ||'<span class="muted">暂无报告</span>';
+ const running=(d.reports||[]).some(r=>r.status=='running');
+ $('#ai_state').textContent=running?'分析进行中，报告会自动刷新…':'';
+ $('#ai_run').disabled=running;
+}
+$('#ai_range').onchange=e=>{$('#ai_custom').hidden=e.target.value!='custom'};
+$('#ai_save_cfg').onclick=async()=>{
+ const r=await post('/api/ai/config',{base_url:$('#ai_url').value,model:$('#ai_model').value,
+  api_key:$('#ai_key').value,timeout:+$('#ai_timeout').value,
+  schedule_enabled:$('#ai_sched').checked,schedule_push_feishu:$('#ai_sched_push').checked,
+  schedule_interval_hours:+$('#ai_sched_interval').value,
+  schedule_range_hours:+$('#ai_sched_range').value});
+ if(r&&r.error){alert(r.error);return}
+ $('#ai_key').value='';alert('AI 配置已保存');loadAI()};
+$('#ai_clear_key').onclick=async()=>{await post('/api/ai/config',{clear_key:true});alert('已清除 API Key');loadAI()};
+$('#ai_run').onclick=async()=>{
+ const body={range:$('#ai_range').value,push_feishu:$('#ai_push').checked};
+ if(body.range=='custom'){
+  if(!$('#ai_from').value||!$('#ai_to').value){alert('请选择自定义起止时间');return}
+  body.from=Math.floor(new Date($('#ai_from').value)/1000);
+  body.to=Math.floor(new Date($('#ai_to').value)/1000);
+ }
+ $('#ai_run').disabled=true;$('#ai_state').textContent='已提交，分析进行中…';
+ const r=await post('/api/ai/analyze',body);
+ if(r&&r.error){alert('分析未启动: '+r.error);$('#ai_run').disabled=false;$('#ai_state').textContent='';return}
+ loadAIReports();
+};
 
 show('dash');

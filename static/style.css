@@ -22,3 +22,4 @@ td.msg{word-break:break-all;font-family:Consolas,monospace}td.t{white-space:nowr
 .login{display:flex;align-items:center;justify-content:center;height:100vh}.loginbox{width:320px;display:flex;flex-direction:column;gap:12px;padding:26px}
 .err{color:#c33}
 .rulegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 16px}.rulegrid input,.rulegrid select{width:100%}
+.report{border-top:1px solid #eee;padding:10px 0}.report pre{white-space:pre-wrap;word-break:break-word;font:13px/1.6 inherit;background:#f8f9fb;border-radius:6px;padding:10px}
