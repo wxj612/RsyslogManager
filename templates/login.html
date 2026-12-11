@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>登录 - Syslog 管理</title>
+<link rel="stylesheet" href="/static/style.css"></head>
+<body class="login"><form method="post" class="card loginbox">
+<h2>📜 Syslog 管理</h2>
+{% if err %}<div class="err">{{err}}</div>{% endif %}
+<input name="username" placeholder="用户名" value="admin" required>
+<input name="password" type="password" placeholder="密码" required autofocus>
+<button class="primary">登录</button></form></body></html>

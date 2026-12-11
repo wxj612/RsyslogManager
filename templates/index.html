@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Syslog 管理</title><link rel="stylesheet" href="/static/style.css"></head><body>
+<header><b>📜 Syslog 管理</b>
+<nav><a data-tab="dash" class="active">仪表盘</a><a data-tab="logs">日志查询</a><a data-tab="live">实时日志</a><a data-tab="set">设置</a></nav>
+<a href="/logout" class="logout">退出</a></header>
+<main>
+<section id="dash">
+ <div class="cards" id="cards"></div>
+ <div class="grid">
+  <div class="card"><h3>近 24 小时日志量</h3><canvas id="c1" height="200"></canvas></div>
+  <div class="card"><h3>严重级别分布 (24h)</h3><div id="sevbars"></div></div>
+  <div class="card"><h3>Top 主机 (24h)</h3><div id="hostbars"></div></div>
+ </div>
+</section>
+<section id="logs" hidden>
+ <div class="card filters">
+  <input id="f_q" placeholder="关键字(空格分隔多词)">
+  <select id="f_host"><option value="">全部主机</option></select>
+  <select id="f_program"><option value="">全部程序</option></select>
+  <select id="f_sev"><option value="">全部级别</option></select>
+  <select id="f_fac"><option value="">全部设施</option></select>
+  <input type="datetime-local" id="f_from"> <input type="datetime-local" id="f_to">
+  <button class="primary" id="btnSearch">搜索</button>
+  <button id="btnExport">导出CSV</button>
+  <button class="danger" id="btnPurge">删除匹配日志</button>
+ </div>
+ <div class="card"><table id="tbl"><thead><tr><th>时间</th><th>主机</th><th>设施</th><th>级别</th><th>程序</th><th>消息</th></tr></thead><tbody></tbody></table>
+ <div class="pager"><button id="prev">上一页</button><span id="pginfo"></span><button id="next">下一页</button></div></div>
+</section>
+<section id="live" hidden>
+ <div class="card filters"><input id="l_q" placeholder="过滤关键字"><select id="l_sev"><option value="">全部级别</option></select>
+ <button id="l_pause">暂停</button><button id="l_clear">清屏</button></div>
+ <pre id="livebox" class="live"></pre>
+</section>
+<section id="set" hidden>
+ <div class="card form"><h3>接收状态</h3><div id="recvinfo"></div>
+ <p class="muted">发送示例: <code>logger -n &lt;服务器IP&gt; -P 5514 "hello"</code> &nbsp; <button id="btnTest">写入测试日志</button></p></div>
+ <div class="card form"><h3>保留策略</h3>
+  <label>保留天数 (0=不限)<input type="number" id="s_days" min="0"></label>
+  <label>最大行数 (0=不限)<input type="number" id="s_rows" min="0"></label>
+  <button class="primary" id="saveSet">保存</button></div>
+ <div class="card form"><h3>修改管理员密码</h3>
+  <label>旧密码<input type="password" id="p_old"></label><label>新密码(≥6位)<input type="password" id="p_new"></label>
+  <button class="primary" id="savePw">修改</button></div>
+</section>
+</main>
+<script src="/static/app.js"></script></body></html>

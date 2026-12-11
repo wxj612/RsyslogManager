@@ -1,0 +1,23 @@
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,Segoe UI,"PingFang SC","Microsoft YaHei",sans-serif;background:#f1f3f6;color:#222}
+header{display:flex;align-items:center;gap:24px;background:#1f2a44;color:#fff;padding:0 20px;height:52px}
+nav{flex:1;display:flex;gap:4px}nav a,.logout{color:#cfd8ee;padding:15px 14px;cursor:pointer;text-decoration:none}
+nav a.active,nav a:hover,.logout:hover{color:#fff;background:#2d3c61}
+main{padding:18px;max-width:1500px;margin:auto}.card{background:#fff;border-radius:8px;padding:14px 16px;margin-bottom:16px;box-shadow:0 1px 3px #0001}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin-bottom:16px}.cards .card{margin:0}
+.cards .n{font-size:26px;font-weight:700;color:#2d5bd9}.cards .l{color:#777}
+.grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:16px}.grid .card{margin:0}@media(max-width:1000px){.grid{grid-template-columns:1fr}}
+h3{margin:0 0 10px}canvas{width:100%}
+.filters{display:flex;flex-wrap:wrap;gap:8px}
+input,select,button{padding:6px 10px;border:1px solid #ccd;border-radius:5px;font:inherit;background:#fff}
+button{cursor:pointer}button:hover{background:#eef}button.primary{background:#2d5bd9;color:#fff;border-color:#2d5bd9}button.danger{color:#c33;border-color:#c33}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #eee;vertical-align:top}
+td.msg{word-break:break-all;font-family:Consolas,monospace}td.t{white-space:nowrap}
+.sev{padding:1px 7px;border-radius:9px;color:#fff;font-size:12px}
+.s0,.s1,.s2{background:#b71c1c}.s3{background:#e53935}.s4{background:#f9a825}.s5{background:#1e88e5}.s6{background:#43a047}.s7{background:#888}
+.pager{display:flex;gap:14px;align-items:center;justify-content:center;margin-top:10px}
+.live{background:#101418;color:#cfe3cf;padding:10px;height:68vh;overflow:auto;border-radius:8px;font:12.5px/1.45 Consolas,monospace;white-space:pre-wrap;word-break:break-all}
+.form label{display:block;margin:8px 0}.form input{display:block;margin-top:4px;width:260px}.muted{color:#777}
+.bar{display:flex;align-items:center;gap:8px;margin:5px 0}.bar span.n{width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar i{display:block;height:14px;background:#2d5bd9;border-radius:3px}.bar em{font-style:normal;color:#666}
+.login{display:flex;align-items:center;justify-content:center;height:100vh}.loginbox{width:320px;display:flex;flex-direction:column;gap:12px;padding:26px}
+.err{color:#c33}
